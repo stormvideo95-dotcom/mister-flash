@@ -374,6 +374,20 @@
     .activity { grid-column: 1 / -1; grid-row: 3; }
     .activity-state { color: #39e33f; font-family: "Courier New", monospace; letter-spacing: 0.08em; }
     .activity-state::before { border-radius: 0; background: #39e33f; }
+    .activity-tools { display: flex; align-items: center; gap: 8px; }
+    .activity-tools select { width: auto; min-height: 34px; padding: 5px 8px; }
+    .activity-tools button { min-height: 34px; padding: 5px 9px; font-size: 0.62rem; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
     progress { height: 7px; border-radius: 0; background: #351503; accent-color: #39e33f; }
     progress::-webkit-progress-bar { border-radius: 0; background: #351503; }
     progress::-webkit-progress-value, progress::-moz-progress-bar { border-radius: 0; background: #39e33f; }
@@ -397,6 +411,8 @@
       .private-badge { max-width: 46%; font-size: 0.57rem; }
       .editor-note { flex-direction: column; gap: 4px; }
       .device-meta { font-size: 0.52rem; }
+      .activity-tools { flex-wrap: wrap; justify-content: flex-end; }
+      .activity-tools select { max-width: 90px; font-size: 0.6rem; }
     }
   </style>
 </head>
@@ -534,7 +550,20 @@ void loop() {
               <p class="panel-kicker">STEP 03</p>
               <h2 class="panel-title" id="activity-title">Flash activity</h2>
             </div>
-            <span class="activity-state">Build &amp; serial log</span>
+            <div class="activity-tools">
+              <span class="activity-state" id="activityState">READY</span>
+              <label class="sr-only" for="baudRate">Serial baud rate</label>
+              <select id="baudRate" aria-label="Serial baud rate">
+                <option value="115200" selected>115200 baud</option>
+                <option value="9600">9600 baud</option>
+                <option value="19200">19200 baud</option>
+                <option value="38400">38400 baud</option>
+                <option value="57600">57600 baud</option>
+                <option value="74880">74880 baud</option>
+                <option value="230400">230400 baud</option>
+              </select>
+              <button id="monitorBtn" class="secondary-button" type="button">Start monitor</button>
+            </div>
           </div>
           <progress id="progress" value="0" max="100" aria-label="Flash progress"></progress>
           <pre id="log" aria-live="polite">Ready. Connect your ESP32 via USB and click "Compile &amp; flash" in Chrome or Edge.</pre>
@@ -554,12 +583,78 @@ void loop() {
     const flashBtn = document.getElementById('flashBtn');
     const progressEl = document.getElementById('progress');
     const logEl = document.getElementById('log');
+    const monitorBtn = document.getElementById('monitorBtn');
+    const baudRateEl = document.getElementById('baudRate');
+    const activityStateEl = document.getElementById('activityState');
 
     let selectedPort = null;
+    let monitorReader = null;
+    let monitorTask = null;
 
     function log(msg, newline = true) {
       logEl.textContent += msg + (newline ? '\n' : '');
       logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    async function startSerialMonitor() {
+      if (!('serial' in navigator)) {
+        log('ERROR: Web Serial requires Chrome or Edge on a secure page.');
+        return;
+      }
+      if (!selectedPort) {
+        log('Select the ESP32 USB device before starting the serial monitor.');
+        return;
+      }
+      if (monitorTask) return;
+
+      try {
+        await selectedPort.open({ baudRate: Number(baudRateEl.value) });
+        const reader = selectedPort.readable.getReader();
+        const decoder = new TextDecoder();
+        monitorReader = reader;
+        activityStateEl.textContent = 'MONITORING';
+        monitorBtn.textContent = 'Stop monitor';
+        log(`Serial monitor started at ${baudRateEl.value} baud.`);
+
+        monitorTask = (async () => {
+          try {
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              log(decoder.decode(value, { stream: true }), false);
+            }
+            const remaining = decoder.decode();
+            if (remaining) log(remaining, false);
+          } catch (err) {
+            if (err.name !== 'AbortError') log('Serial monitor error: ' + err.message);
+          } finally {
+            reader.releaseLock();
+            monitorReader = null;
+            try {
+              await selectedPort.close();
+            } catch (err) {
+              log('Could not close serial port: ' + err.message);
+            }
+            monitorTask = null;
+            activityStateEl.textContent = 'READY';
+            monitorBtn.textContent = 'Start monitor';
+          }
+        })();
+      } catch (err) {
+        activityStateEl.textContent = 'READY';
+        monitorBtn.textContent = 'Start monitor';
+        log('Could not start serial monitor: ' + err.message);
+      }
+    }
+
+    async function stopSerialMonitor() {
+      if (!monitorReader || !monitorTask) return;
+      try {
+        await monitorReader.cancel();
+      } catch (err) {
+        if (err.name !== 'AbortError') log('Could not stop serial monitor: ' + err.message);
+      }
+      await monitorTask;
     }
 
     fileInput.addEventListener('change', async (e) => {
@@ -571,10 +666,22 @@ void loop() {
 
     portBtn.addEventListener('click', async () => {
       if (!('serial' in navigator)) return alert('Web Serial requires Chrome or Edge.');
+      if (monitorTask) {
+        log('Stop the serial monitor before changing the USB device.');
+        return;
+      }
       try {
         selectedPort = await navigator.serial.requestPort();
         log('USB serial port selected.');
       } catch {}
+    });
+
+    monitorBtn.addEventListener('click', async () => {
+      if (monitorTask) {
+        await stopSerialMonitor();
+      } else {
+        await startSerialMonitor();
+      }
     });
 
     flashBtn.addEventListener('click', async () => {
@@ -587,8 +694,11 @@ void loop() {
       logEl.textContent = '';
 
       let transport = null;
+      let flashSucceeded = false;
 
       try {
+        if (monitorTask) await stopSerialMonitor();
+
         if (!selectedPort) {
           log('Select your ESP32 USB port...');
           selectedPort = await navigator.serial.requestPort();
@@ -638,6 +748,7 @@ void loop() {
 
         await esploader.after('hard_reset');
         log('Done! ESP32 flashed and reset.');
+        flashSucceeded = true;
       } catch (err) {
         log('ERROR: ' + err.message);
         if (err.message.includes('port') || err.message.includes('serial')) {
@@ -648,6 +759,7 @@ void loop() {
           try { await transport.disconnect(); } catch {}
         }
         flashBtn.disabled = false;
+        if (flashSucceeded) await startSerialMonitor();
       }
     });
   </script>
