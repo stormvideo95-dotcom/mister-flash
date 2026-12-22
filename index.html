@@ -2,38 +2,289 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ESP32 All-in-One Flasher</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; background: #111; color: #eee; }
-    .row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem; }
-    select, button, input[type="file"] { padding: 0.55rem 0.9rem; border-radius: 6px; border: 1px solid #333; background: #1e1e1e; color: #eee; font-size: 0.95rem; }
-    button { background: #2563eb; border-color: #2563eb; cursor: pointer; font-weight: 600; }
-    button.secondary { background: #27272a; border-color: #3f3f46; }
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #090d12;
+      color: #edf2f7;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      --panel: #111820;
+      --panel-raised: #151e28;
+      --line: #25313d;
+      --muted: #8d9baa;
+      --lime: #c3f56a;
+      --lime-ink: #17220a;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      min-width: 320px;
+      min-height: 100vh;
+      margin: 0;
+      background:
+        radial-gradient(ellipse at 50% -15%, rgba(87, 130, 53, 0.14), transparent 42rem),
+        #090d12;
+    }
+    button, select, input { font: inherit; }
+    .page { width: min(1120px, calc(100% - 48px)); margin: 0 auto; }
+    .topbar {
+      height: 76px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(139, 158, 177, 0.13);
+    }
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .brand-mark {
+      width: 36px;
+      height: 36px;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(195, 245, 106, 0.28);
+      border-radius: 11px;
+      background: rgba(195, 245, 106, 0.08);
+      color: var(--lime);
+    }
+    .brand-name { font-size: 0.9rem; font-weight: 750; letter-spacing: 0.04em; }
+    .brand-caption { margin-top: 2px; color: var(--muted); font-size: 0.72rem; }
+    .private-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: #bbc7d2;
+      font-size: 0.74rem;
+    }
+    .private-badge::before {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--lime);
+      box-shadow: 0 0 10px rgba(195, 245, 106, 0.5);
+      content: "";
+    }
+    .intro { padding: 42px 0 26px; }
+    .eyebrow {
+      margin: 0 0 11px;
+      color: var(--lime);
+      font-size: 0.72rem;
+      font-weight: 750;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+    }
+    h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.15rem); letter-spacing: -0.055em; line-height: 1.05; }
+    .intro-copy { max-width: 590px; margin: 13px 0 0; color: #9ba8b5; font-size: 0.96rem; line-height: 1.65; }
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 310px;
+      gap: 16px;
+      align-items: start;
+    }
+    .panel {
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: linear-gradient(145deg, rgba(21, 30, 40, 0.98), rgba(15, 22, 30, 0.98));
+      box-shadow: 0 16px 44px rgba(0, 0, 0, 0.16);
+    }
+    .panel-heading {
+      min-height: 66px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 15px 19px;
+      border-bottom: 1px solid rgba(139, 158, 177, 0.12);
+    }
+    .panel-title { margin: 0; font-size: 0.93rem; font-weight: 680; }
+    .panel-kicker { margin: 0 0 4px; color: var(--muted); font-size: 0.66rem; font-weight: 700; letter-spacing: 0.12em; }
+    .step-number {
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      color: #aeb9c4;
+      font: 0.69rem ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .editor-wrap { padding: 14px; }
+    textarea {
+      display: block;
+      width: 100%;
+      min-height: 360px;
+      resize: vertical;
+      padding: 17px;
+      border: 1px solid #202c37;
+      border-radius: 9px;
+      outline: none;
+      background: #0b1117;
+      color: #d7e2ec;
+      font: 0.84rem/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      tab-size: 2;
+    }
+    textarea:focus { border-color: rgba(195, 245, 106, 0.55); box-shadow: 0 0 0 3px rgba(195, 245, 106, 0.08); }
+    .editor-note { display: flex; justify-content: space-between; gap: 12px; padding: 0 17px 15px; color: var(--muted); font-size: 0.72rem; }
+    .settings { padding: 19px; }
+    .field-label { display: block; margin: 0 0 9px; color: #bec9d3; font-size: 0.78rem; font-weight: 620; }
+    select, input[type="file"] {
+      width: 100%;
+      min-height: 43px;
+      padding: 0.65rem 0.75rem;
+      border: 1px solid #2c3946;
+      border-radius: 8px;
+      outline: none;
+      background: #0c131a;
+      color: #e5ecf2;
+      font-size: 0.82rem;
+    }
+    select:focus, input[type="file"]:focus { border-color: rgba(195, 245, 106, 0.55); }
+    input[type="file"] { padding: 5px; color: #aab6c1; }
+    input[type="file"]::file-selector-button {
+      min-height: 30px;
+      margin-right: 10px;
+      padding: 0 10px;
+      border: 1px solid #344250;
+      border-radius: 6px;
+      background: #1a2530;
+      color: #e3eaf0;
+      cursor: pointer;
+    }
+    .control-group { margin-bottom: 20px; }
+    .button-stack { display: grid; gap: 9px; margin-top: 22px; }
+    button {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 0.7rem 0.9rem;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.84rem;
+      font-weight: 700;
+      transition: transform 120ms ease, background 120ms ease, border-color 120ms ease;
+    }
+    button:hover:not(:disabled) { transform: translateY(-1px); }
+    button:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    textarea { width: 100%; height: 340px; font-family: ui-monospace, monospace; font-size: 0.9rem; background: #18181b; color: #e4e4e7; border: 1px solid #333; border-radius: 6px; padding: 0.75rem; box-sizing: border-box; }
-    progress { width: 100%; height: 14px; margin: 0.75rem 0; }
-    pre { background: #09090b; border: 1px solid #27272a; padding: 0.75rem; border-radius: 6px; height: 200px; overflow-y: auto; font-size: 0.85rem; white-space: pre-wrap; }
+    .primary-button { background: var(--lime); color: var(--lime-ink); }
+    .primary-button:hover:not(:disabled) { background: #d2ff83; }
+    .secondary-button { border-color: #344250; background: #1a2530; color: #e0e8ef; }
+    .secondary-button:hover:not(:disabled) { background: #202d39; }
+    .helper {
+      margin: 14px 0 0;
+      color: var(--muted);
+      font-size: 0.72rem;
+      line-height: 1.55;
+    }
+    .workflow {
+      margin-top: 14px;
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(17, 24, 32, 0.68);
+    }
+    .workflow-title { margin: 0 0 12px; color: #cad4de; font-size: 0.76rem; font-weight: 700; }
+    .workflow ol { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+    .workflow li { display: flex; align-items: center; gap: 10px; color: #9ba8b5; font-size: 0.73rem; }
+    .workflow li span {
+      width: 20px;
+      height: 20px;
+      display: grid;
+      flex: 0 0 20px;
+      place-items: center;
+      border: 1px solid #344250;
+      border-radius: 50%;
+      color: var(--lime);
+      font-size: 0.65rem;
+    }
+    .activity { grid-column: 1 / -1; }
+    .activity .panel-heading { min-height: 58px; }
+    .activity-state { display: inline-flex; align-items: center; gap: 7px; color: #99a7b3; font-size: 0.7rem; }
+    .activity-state::before { width: 6px; height: 6px; border-radius: 50%; background: #71808e; content: ""; }
+    progress {
+      display: block;
+      width: calc(100% - 36px);
+      height: 5px;
+      margin: 16px 18px 0;
+      overflow: hidden;
+      border: 0;
+      border-radius: 999px;
+      background: #26323d;
+      accent-color: var(--lime);
+    }
+    progress::-webkit-progress-bar { border-radius: 999px; background: #26323d; }
+    progress::-webkit-progress-value { border-radius: 999px; background: var(--lime); }
+    progress::-moz-progress-bar { border-radius: 999px; background: var(--lime); }
+    pre {
+      min-height: 116px;
+      max-height: 190px;
+      margin: 0;
+      padding: 14px 18px 17px;
+      overflow-y: auto;
+      color: #aebbc7;
+      font: 0.75rem/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .footer-note { padding: 18px 0 28px; color: #748290; font-size: 0.7rem; text-align: center; }
+    @media (max-width: 760px) {
+      .page { width: min(100% - 28px, 560px); }
+      .topbar { height: 66px; }
+      .private-badge { padding: 6px 8px; font-size: 0.65rem; }
+      .intro { padding: 32px 0 22px; }
+      .workspace { grid-template-columns: 1fr; }
+      .activity { grid-column: auto; }
+      textarea { min-height: 300px; }
+    }
+    @media (max-width: 420px) {
+      .brand-caption { display: none; }
+      .editor-note { flex-direction: column; gap: 4px; }
+    }
   </style>
 </head>
 <body>
-  <h2>ESP32 Paste / Upload &amp; Flash</h2>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M8 3v3m8-3v3M7 6h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            <path d="m10 10-2 2 2 2m4-4 2 2-2 2m-1-5-2 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">MISTER FLASH</div>
+          <div class="brand-caption">ESP32 firmware workspace</div>
+        </div>
+      </div>
+      <div class="private-badge">WEB SERIAL</div>
+    </header>
 
-  <div class="row">
-    <label>Board:
-      <select id="fqbn">
-        <option value="esp32:esp32:esp32">ESP32 Dev Module</option>
-        <option value="esp32:esp32:esp32s3">ESP32-S3 Dev Module</option>
-        <option value="esp32:esp32:esp32c3">ESP32-C3 Dev Module</option>
-        <option value="esp32:esp32:esp32c6">ESP32-C6 Dev Module</option>
-      </select>
-    </label>
+    <main>
+      <section class="intro">
+        <p class="eyebrow">ESP32 / WEB FLASHER</p>
+        <h1>Build. Flash. Go.</h1>
+        <p class="intro-copy">Write or upload a sketch, choose your board, and send the firmware straight to your ESP32.</p>
+      </section>
 
-    <input type="file" id="fileInput" accept=".ino,.cpp,.c,.txt" />
-    <button id="portBtn" class="secondary">Change USB Port</button>
-    <button id="flashBtn">Compile &amp; Flash</button>
-  </div>
-
-  <textarea id="code">void setup() {
+      <div class="workspace">
+        <section class="panel editor-panel" aria-labelledby="sketch-title">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">STEP 01</p>
+              <h2 class="panel-title" id="sketch-title">Sketch</h2>
+            </div>
+            <span class="step-number">.INO</span>
+          </div>
+          <div class="editor-wrap">
+            <textarea id="code" aria-label="Arduino sketch code" spellcheck="false">void setup() {
   Serial.begin(115200);
   pinMode(2, OUTPUT);
 }
@@ -46,9 +297,81 @@ void loop() {
   Serial.println("OFF");
   delay(500);
 }</textarea>
+          </div>
+          <div class="editor-note">
+            <span>Edit the example or load a sketch file.</span>
+            <span>Arduino C++</span>
+          </div>
+        </section>
 
-  <progress id="progress" value="0" max="100"></progress>
-  <pre id="log">Ready. Connect your ESP32 via USB and click "Compile & Flash" in Chrome or Edge.</pre>
+        <aside>
+          <section class="panel" aria-labelledby="settings-title">
+            <div class="panel-heading">
+              <div>
+                <p class="panel-kicker">STEP 02</p>
+                <h2 class="panel-title" id="settings-title">Board &amp; device</h2>
+              </div>
+            </div>
+            <div class="settings">
+              <div class="control-group">
+                <label class="field-label" for="fqbn">Target board</label>
+                <select id="fqbn">
+                  <option value="esp32:esp32:esp32">ESP32-WROOM-32 / Dev Module</option>
+                  <option value="esp32:esp32:esp32da">ESP32-WROOM-DA Module</option>
+                  <option value="esp32:esp32:esp32wrover">ESP32 WROVER Module</option>
+                  <option value="esp32:esp32:esp32s3">ESP32-S3 Dev Module</option>
+                  <option value="esp32:esp32:esp32c3">ESP32-C3 Dev Module</option>
+                  <option value="esp32:esp32:esp32c6">ESP32-C6 Dev Module</option>
+                </select>
+              </div>
+              <div class="control-group">
+                <label class="field-label" for="fileInput">Load sketch file</label>
+                <input type="file" id="fileInput" accept=".ino,.cpp,.c,.txt" />
+              </div>
+              <div class="button-stack">
+                <button id="portBtn" class="secondary-button" type="button">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <rect x="7" y="3" width="10" height="18" rx="2" stroke="currentColor" stroke-width="1.7"/>
+                    <path d="M10 7h4m-4 10h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                  </svg>
+                  Choose USB device
+                </button>
+                <button id="flashBtn" class="primary-button" type="button">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="m13 2-9 12h7l-1 8 10-13h-7l1-7Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  Compile &amp; flash
+                </button>
+              </div>
+              <p class="helper">Connect the ESP32 to this computer. USB access requires Chrome or Edge.</p>
+            </div>
+          </section>
+
+          <section class="workflow" aria-label="Flashing steps">
+            <h2 class="workflow-title">How it works</h2>
+            <ol>
+              <li><span>1</span>Choose your board and sketch</li>
+              <li><span>2</span>Select the USB device</li>
+              <li><span>3</span>Compile and flash firmware</li>
+            </ol>
+          </section>
+        </aside>
+
+        <section class="panel activity" aria-labelledby="activity-title">
+          <div class="panel-heading">
+            <div>
+              <p class="panel-kicker">STEP 03</p>
+              <h2 class="panel-title" id="activity-title">Flash activity</h2>
+            </div>
+            <span class="activity-state">Build &amp; serial log</span>
+          </div>
+          <progress id="progress" value="0" max="100" aria-label="Flash progress"></progress>
+          <pre id="log" aria-live="polite">Ready. Connect your ESP32 via USB and click "Compile &amp; flash" in Chrome or Edge.</pre>
+        </section>
+      </div>
+    </main>
+    <footer class="footer-note">Your sketch is compiled on the server and flashed directly from your browser.</footer>
+  </div>
 
   <script type="module">
     import { ESPLoader, Transport } from 'https://unpkg.com/esptool-js/bundle.js';
