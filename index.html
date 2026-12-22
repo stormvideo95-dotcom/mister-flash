@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>ESP32 All-in-One Flasher</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; background: #111; color: #eee; }
+    .row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem; }
+    select, button, input[type="file"] { padding: 0.55rem 0.9rem; border-radius: 6px; border: 1px solid #333; background: #1e1e1e; color: #eee; font-size: 0.95rem; }
+    button { background: #2563eb; border-color: #2563eb; cursor: pointer; font-weight: 600; }
+    button.secondary { background: #27272a; border-color: #3f3f46; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    textarea { width: 100%; height: 340px; font-family: ui-monospace, monospace; font-size: 0.9rem; background: #18181b; color: #e4e4e7; border: 1px solid #333; border-radius: 6px; padding: 0.75rem; box-sizing: border-box; }
+    progress { width: 100%; height: 14px; margin: 0.75rem 0; }
+    pre { background: #09090b; border: 1px solid #27272a; padding: 0.75rem; border-radius: 6px; height: 200px; overflow-y: auto; font-size: 0.85rem; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h2>ESP32 Paste / Upload &amp; Flash</h2>
+
+  <div class="row">
+    <label>Board:
+      <select id="fqbn">
+        <option value="esp32:esp32:esp32">ESP32 Dev Module</option>
+        <option value="esp32:esp32:esp32s3">ESP32-S3 Dev Module</option>
+        <option value="esp32:esp32:esp32c3">ESP32-C3 Dev Module</option>
+        <option value="esp32:esp32:esp32c6">ESP32-C6 Dev Module</option>
+      </select>
+    </label>
+
+    <input type="file" id="fileInput" accept=".ino,.cpp,.c,.txt" />
+    <button id="portBtn" class="secondary">Change USB Port</button>
+    <button id="flashBtn">Compile &amp; Flash</button>
+  </div>
+
+  <textarea id="code">void setup() {
+  Serial.begin(115200);
+  pinMode(2, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(2, HIGH);
+  Serial.println("ON");
+  delay(500);
+  digitalWrite(2, LOW);
+  Serial.println("OFF");
+  delay(500);
+}</textarea>
+
+  <progress id="progress" value="0" max="100"></progress>
+  <pre id="log">Ready. Connect your ESP32 via USB and click "Compile & Flash" in Chrome or Edge.</pre>
+
+  <script type="module">
+    import { ESPLoader, Transport } from 'https://unpkg.com/esptool-js/bundle.js';
+
+    const codeEl = document.getElementById('code');
+    const fqbnEl = document.getElementById('fqbn');
+    const fileInput = document.getElementById('fileInput');
+    const portBtn = document.getElementById('portBtn');
+    const flashBtn = document.getElementById('flashBtn');
+    const progressEl = document.getElementById('progress');
+    const logEl = document.getElementById('log');
+
+    let selectedPort = null;
+
+    function log(msg, newline = true) {
+      logEl.textContent += msg + (newline ? '\n' : '');
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      codeEl.value = await file.text();
+      log(`Loaded ${file.name}`);
+    });
+
+    portBtn.addEventListener('click', async () => {
+      if (!('serial' in navigator)) return alert('Web Serial requires Chrome or Edge.');
+      try {
+        selectedPort = await navigator.serial.requestPort();
+        log('USB serial port selected.');
+      } catch {}
+    });
+
+    flashBtn.addEventListener('click', async () => {
+      if (!('serial' in navigator)) {
+        return alert('Web Serial is not supported in this browser. Use Chrome or Edge.');
+      }
+
+      flashBtn.disabled = true;
+      progressEl.value = 0;
+      logEl.textContent = '';
+
+      let transport = null;
+
+      try {
+        if (!selectedPort) {
+          log('Select your ESP32 USB port...');
+          selectedPort = await navigator.serial.requestPort();
+        }
+
+        log(`Compiling for ${fqbnEl.value}...`);
+        const res = await fetch('/compile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: codeEl.value, fqbn: fqbnEl.value }),
+        });
+
+        if (!res.ok) {
+          throw new Error('Compile error:\n' + (await res.text()));
+        }
+
+        const binBuffer = await res.arrayBuffer();
+        const firmware = new Uint8Array(binBuffer);
+        log(`Compiled successfully (${(firmware.length / 1024).toFixed(1)} KB merged image).`);
+
+        log('Connecting to ESP32...');
+        transport = new Transport(selectedPort, true);
+        const esploader = new ESPLoader({
+          transport,
+          baudrate: 460800,
+          terminal: {
+            clean() {},
+            writeLine(line) { log(line); },
+            write(text) { log(text, false); },
+          },
+        });
+
+        const chip = await esploader.main();
+        log(`Detected chip: ${chip}`);
+
+        await esploader.writeFlash({
+          fileArray: [{ data: firmware, address: 0x0 }],
+          flashSize: 'keep',
+          flashMode: 'keep',
+          flashFreq: 'keep',
+          eraseAll: false,
+          compress: true,
+          reportProgress: (_idx, written, total) => {
+            progressEl.value = Math.round((written / total) * 100);
+          },
+        });
+
+        await esploader.after('hard_reset');
+        log('Done! ESP32 flashed and reset.');
+      } catch (err) {
+        log('ERROR: ' + err.message);
+        if (err.message.includes('port') || err.message.includes('serial')) {
+          selectedPort = null;
+        }
+      } finally {
+        if (transport) {
+          try { await transport.disconnect(); } catch {}
+        }
+        flashBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
